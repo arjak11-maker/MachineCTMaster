@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <title>Machine Cycle Time Master</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/vue/3.3.4/vue.global.min.js"></script>
+    <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+    <div id="app">
+        <header class="header">
+            <div class="logo-container">
+                <div class="logo-image hover:animate-pulse"></div>
+                <div class="text-white-500 text-2xl">Machine Cycle Time Master</div>
+            </div>
+            <div class="current-time">{{ currentTime }} </div>
+        </header>
+
+        <!-- Toast Container -->
+        <div class="toast-container">
+            <transition-group name="toast">
+                <div v-for="toast in toasts" 
+                     :key="toast.id" 
+                     :class="['toast', `toast-${toast.type}`]"
+                     @click="removeToast(toast.id)">
+                    <div class="toast-icon">
+                        <span v-if="toast.type === 'success'">✓</span>
+                        <span v-else-if="toast.type === 'error'">✕</span>
+                        <span v-else-if="toast.type === 'warning'">⚠</span>
+                    </div>
+                    <div class="toast-content">{{ toast.message }}</div>
+                    <button class="toast-close" @click.stop="removeToast(toast.id)">×</button>
+                </div>
+            </transition-group>
+        </div>
+
+        <div class="main-container">
+            <div class="form-section" :class="{ 'has-filters': hasSearchFilters }">
+                <h2 class="form-title">Add New Record / Live Search</h2>
+                <p class="form-subtitle">Enter values to filter existing records in real-time. Fill all fields to add a new record.</p>
+                
+                <form @submit.prevent="addRecord">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="partNumber">Part Number *</label>
+                            <div class="dropdown-container" ref="dropdownContainer">
+                                <div class="input-wrapper">
+                                    <input type="text" 
+                                        v-model="partNumberSearch" 
+                                        @focus="openDropdown()" 
+                                        @blur="onInputBlur"
+                                        placeholder="Select or type Part Number" 
+                                        ref="dropdownInput" 
+                                        class="part-number-input" />
+                                    <button v-if="partNumberSearch" 
+                                        @mousedown.prevent="clearPartNumber" 
+                                        class="clear-button" 
+                                        type="button"
+                                        title="Clear selection">X</button>
+                                </div>
+                                <transition name="fade">
+                                    <div v-if="isDropdownOpen" class="dropdown-options">
+                                        <div v-for="part in filteredParts" :key="part.part_number"
+                                            @mousedown.prevent="selectPart(part.part_number)" class="dropdown-item">
+                                            <div class="dropdown-part-number">{{ part.part_number }}</div>
+                                            <div class="dropdown-part-family">{{ part.part_name }}</div>
+                                        </div>
+                                        <div v-if="!filteredParts.length" class="dropdown-item empty">
+                                            No results found
+                                        </div>
+                                    </div>
+                                </transition>
+                            </div>
+                            <select v-model="formData.partNumber" @change="onPartNumberChange" id="partNumber" style="display: none;">
+                                <option v-for="part in parts" :key="part.part_number" :value="part.part_number">
+                                    {{ part.part_number }}
+                                </option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="partFamily">Part Family * (Auto filled or Custom)</label>
+                            <input type="text" id="partFamily" v-model="formData.partFamily" placeholder="Auto-filled from ETQ"/>
+                            <small v-if="originalPartFamily && formData.partFamily !== originalPartFamily" class="hint-text">
+                                Part Name in ETQ: "{{ originalPartFamily }}"
+                            </small>
+                        </div>
+                        <div class="form-group">
+                            <label for="machineNumber">Machine Number *</label>
+                            <input type="text" 
+                                id="machineNumber" 
+                                v-model="formData.machineNumber">
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="cell">Cell *</label>
+                            <input type="text" id="cell" v-model="formData.cell">
+                        </div>
+                        <div class="form-group">
+                            <label for="division">Division *</label>
+                            <div class="select-wrapper">
+                                <select v-model="formData.division" id="division" class="styled-select">
+                                    <option value="PMDA">PMDA</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label for="cycleTime">Cycle Time (seconds) *</label>
+                            <input type="number" step="0.1" id="cycleTime" v-model="formData.cycleTime">
+                        </div>
+                    </div>
+                    
+                    <!-- Cycle Time Range Slider (for filtering only) -->
+                    <div class="form-row" v-if="hasSearchFilters">
+                        <div class="range-slider-container">
+                            <label class="range-label">Filter by Cycle Time Range</label>
+                            <input type="range" 
+                                    min="0" max="80" step="0.1"
+                                    :value="cycleTimeRange[0]"
+                                    @input="handleSliderChange(0, $event)"
+                                    class="slider-thumb min-thumb">
+
+                            <input type="range" 
+                                    min="0" max="80" step="0.1"
+                                    :value="cycleTimeRange[1]"
+                                    @input="handleSliderChange(1, $event)"
+                                    class="slider-thumb max-thumb">
+
+                            <div class="slider-track">
+                                <div class="active-range" 
+                                    :style="{
+                                    left: `${(cycleTimeRange[0]/80)*100}%`,
+                                    width: `${((cycleTimeRange[1]-cycleTimeRange[0])/80)*100}%`
+                                    }">
+                                </div>
+                            </div>
+
+                            <div class="slider-labels">
+                                <span>{{ cycleTimeRange[0].toFixed(1) }}s</span>
+                                <span>{{ cycleTimeRange[1].toFixed(1) }}s</span>
+                            </div>
+                        </div>
+                    </div>
+                </form>
+
+                <div class="button-group">
+                    <button @click="addRecord" type="button" class="btn btn-primary" :disabled="!!hasDuplicate">
+                        {{ hasDuplicate ? '⚠️ Duplicate Detected - Cannot Add' : 'Add Record' }}
+                    </button>
+                    <button v-if="hasSearchFilters" type="button" class="btn clear-search" @click="clearForm">
+                        Clear Form
+                    </button>
+                </div>
+            </div>
+
+            <div class="table-section">
+                <div class="table-header">
+                    <span>{{ filteredRecords.length }} Records {{ hasSearchFilters ? 'Found (Filtered)' : '(Total: ' + records.length + ')' }}</span>
+                    <div style="display: flex; gap: 0.5rem;">
+                        <button v-if="isDeleteMode" class="edit-mode-toggle" @click="deleteSelectedRecords" style="background: #dc3545;">
+                            🗑️ Delete Selected ({{ selectedRecords.length }})
+                        </button>
+                        <button class="edit-mode-toggle hover:animate-pulse" @click="toggleDeleteMode">
+                            {{ isDeleteMode ? '✖ Cancel' : '🗑️ Delete Records' }}
+                        </button>
+                    </div>
+                </div>
+                <div class="table-container">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th v-if="isDeleteMode" style="width: 50px;">Select</th>
+                                <th @click="sortBy('id')" style="width: 60px;">
+                                    ID
+                                    <span class="sort-arrow" :class="{ active: sortColumn === 'id' }">
+                                        {{ sortDirection === 'asc' ? '↑' : '↓' }}
+                                    </span>
+                                </th>
+                                <th @click="sortBy('partNumber')">
+                                    Part Number
+                                    <span class="sort-arrow" :class="{ active: sortColumn === 'partNumber' }">
+                                        {{ sortDirection === 'asc' ? '↑' : '↓' }}
+                                    </span>
+                                </th>
+                                <th @click="sortBy('partFamily')">
+                                    Part Family
+                                    <span class="sort-arrow" :class="{ active: sortColumn === 'partFamily' }">
+                                        {{ sortDirection === 'asc' ? '↑' : '↓' }}
+                                    </span>
+                                </th>
+                                <th @click="sortBy('machineNumber')">
+                                    Machine
+                                    <span class="sort-arrow" :class="{ active: sortColumn === 'machineNumber' }">
+                                        {{ sortDirection === 'asc' ? '↑' : '↓' }}
+                                    </span>
+                                </th>
+                                <th @click="sortBy('cell')">
+                                    Cell
+                                    <span class="sort-arrow" :class="{ active: sortColumn === 'cell' }">
+                                        {{ sortDirection === 'asc' ? '↑' : '↓' }}
+                                    </span>
+                                </th>
+                                <th @click="sortBy('division')">
+                                    Division
+                                    <span class="sort-arrow" :class="{ active: sortColumn === 'division' }">
+                                        {{ sortDirection === 'asc' ? '↑' : '↓' }}
+                                    </span>
+                                </th>
+                                <th @click="sortBy('cycleTime')">
+                                    Cycle Time
+                                    <span class="sort-arrow" :class="{ active: sortColumn === 'cycleTime' }">
+                                        {{ sortDirection === 'asc' ? '↑' : '↓' }}
+                                    </span>
+                                </th>
+                                <th @click="sortBy('recordDate')">
+                                    Record Date
+                                    <span class="sort-arrow" :class="{ active: sortColumn === 'recordDate' }">
+                                        {{ sortDirection === 'asc' ? '↑' : '↓' }}
+                                    </span>
+                                </th>
+                                <th @click="sortBy('lastUpdated')">
+                                    Last Updated
+                                    <span class="sort-arrow" :class="{ active: sortColumn === 'lastUpdated' }">
+                                        {{ sortDirection === 'asc' ? '↑' : '↓' }}
+                                    </span>
+                                </th>
+                                <th style="width: 100px;">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="record in sortedAndFilteredRecords" :key="record.id" :data-record-id="record.id">
+                                <td v-if="isDeleteMode">
+                                    <input type="checkbox" 
+                                        :checked="isRecordSelected(record.id)"
+                                        @change="toggleRecordSelection(record.id)">
+                                </td>
+                                <td>{{ record.id }}</td>
+                                <td>
+                                    <template v-if="editingRecord === record.id">
+                                        <input v-model="record.partNumber" class="editable-input">
+                                    </template>
+                                    <template v-else>
+                                        {{ record.partNumber }}
+                                    </template>
+                                </td>
+                                <td>
+                                    <template v-if="editingRecord === record.id">
+                                        <input v-model="record.partFamily" class="editable-input">
+                                    </template>
+                                    <template v-else>
+                                        {{ record.partFamily }}
+                                    </template>
+                                </td>
+                                <td>
+                                    <template v-if="editingRecord === record.id">
+                                        <input v-model="record.machineNumber" class="editable-input">
+                                    </template>
+                                    <template v-else>
+                                        {{ record.machineNumber }}
+                                    </template>
+                                </td>
+                                <td>
+                                    <template v-if="editingRecord === record.id">
+                                        <input v-model="record.cell" class="editable-input">
+                                    </template>
+                                    <template v-else>
+                                        {{ record.cell }}
+                                    </template>
+                                </td>
+                                <td>
+                                    <template v-if="editingRecord === record.id">
+                                        <input v-model="record.division" class="editable-input">
+                                    </template>
+                                    <template v-else>
+                                        {{ record.division }}
+                                    </template>
+                                </td>
+                                <td>
+                                    <template v-if="editingRecord === record.id">
+                                        <input v-model="record.cycleTime" class="editable-input">
+                                    </template>
+                                    <template v-else>
+                                        {{ record.cycleTime }}
+                                    </template>
+                                </td>
+                                <td>
+                                    <div class="datetime-display">{{ formatDateTime(record.recordDate) }}</div>
+                                </td>
+                                <td>
+                                    <div class="datetime-display">{{ formatDateTime(record.lastUpdated) }}</div>
+                                </td>
+                                <td>
+                                    <template v-if="editingRecord === record.id">
+                                        <div class="edit-actions">
+                                            <button class="btn btn-small btn-success" @click="saveRecord(record)">Save</button>
+                                            <button class="btn btn-small btn-danger" @click="cancelEdit">Cancel</button>
+                                        </div>
+                                    </template>
+                                    <button v-else class="btn btn-small btn-primary" @click="editRecord(record.id)">Edit</button>
+                                </td>
+                            </tr>
+                            <tr v-if="sortedAndFilteredRecords.length === 0">
+                                <td :colspan="isDeleteMode ? 11 : 10" class="no-results">
+                                    {{ hasSearchFilters ? 'No records match your search criteria' : 'No records available' }}
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <script src="js/app.js"></script>
+</body>
+</html>
